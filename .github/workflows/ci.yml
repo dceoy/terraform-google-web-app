@@ -30,7 +30,7 @@ jobs:
       submit-dependencies: true
       snapshot-correlator: terraform-source
       search-path: .
-      terraform-version: latest
+      terraform-version: 1.17.2
   terraform-lock-files-upgrade:
     if: github.event_name == 'workflow_dispatch' && inputs.workflow == 'upgrade'
     permissions:
@@ -39,7 +39,7 @@ jobs:
     uses: dceoy/gha-for-devops/.github/workflows/terraform-lock-files-upgrade.yml@cef3c9ee2b7df60e11782b680a42bcdcc85cd7c3  # v2.3.8
     with:
       terraform-working-directories: modules/cloudrun
-      terraform-version: latest
+      terraform-version: 1.17.2
     secrets:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   dependabot-auto-merge:
