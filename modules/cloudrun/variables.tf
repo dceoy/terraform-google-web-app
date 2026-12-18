@@ -190,14 +190,145 @@ variable "deletion_protection" {
   default     = true
 }
 
+variable "startup_probe" {
+  description = "Custom startup probe for the container (configure exactly one of tcp_socket, http_get, or grpc; leave null for the Cloud Run default)"
+  type = object({
+    initial_delay_seconds = optional(number)
+    timeout_seconds       = optional(number)
+    period_seconds        = optional(number)
+    failure_threshold     = optional(number)
+    tcp_socket = optional(object({
+      port = optional(number)
+    }))
+    http_get = optional(object({
+      path = optional(string)
+      port = optional(number)
+      http_headers = optional(list(object({
+        name  = string
+        value = optional(string)
+      })), [])
+    }))
+    grpc = optional(object({
+      port    = optional(number)
+      service = optional(string)
+    }))
+  })
+  default = null
+  validation {
+    condition = var.startup_probe == null ? true : length([
+      for probe in [var.startup_probe.tcp_socket, var.startup_probe.http_get, var.startup_probe.grpc] : probe
+      if probe != null
+    ]) == 1
+    error_message = "startup_probe must configure exactly one of tcp_socket, http_get, or grpc."
+  }
+  validation {
+    condition = var.startup_probe == null ? true : alltrue([
+      var.startup_probe.initial_delay_seconds == null ? true : (var.startup_probe.initial_delay_seconds >= 0 && var.startup_probe.initial_delay_seconds <= 600 && floor(var.startup_probe.initial_delay_seconds) == var.startup_probe.initial_delay_seconds),
+      var.startup_probe.timeout_seconds == null ? true : (var.startup_probe.timeout_seconds >= 1 && var.startup_probe.timeout_seconds <= 600 && floor(var.startup_probe.timeout_seconds) == var.startup_probe.timeout_seconds),
+      var.startup_probe.period_seconds == null ? true : (var.startup_probe.period_seconds >= 1 && var.startup_probe.period_seconds <= 600 && floor(var.startup_probe.period_seconds) == var.startup_probe.period_seconds),
+      var.startup_probe.failure_threshold == null ? true : (var.startup_probe.failure_threshold >= 1 && floor(var.startup_probe.failure_threshold) == var.startup_probe.failure_threshold),
+      coalesce(var.startup_probe.timeout_seconds, 1) <= coalesce(var.startup_probe.period_seconds, 10),
+    ])
+    error_message = "startup_probe timing values must be valid integers (initial_delay_seconds 0-600, timeout_seconds 1-600, period_seconds 1-600, failure_threshold >= 1) with timeout_seconds <= period_seconds."
+  }
+  validation {
+    condition = var.startup_probe == null ? true : alltrue([
+      for port in [
+        try(var.startup_probe.tcp_socket.port, null),
+        try(var.startup_probe.http_get.port, null),
+        try(var.startup_probe.grpc.port, null),
+      ] : port == null || (port >= 1 && port <= 65535 && floor(port) == port)
+    ])
+    error_message = "startup_probe port must be an integer between 1 and 65535."
+  }
+  validation {
+    condition = var.startup_probe == null || var.startup_probe.http_get == null ? true : alltrue([
+      var.startup_probe.http_get.path == null || startswith(var.startup_probe.http_get.path, "/"),
+      alltrue([
+        for header in try(coalescelist(var.startup_probe.http_get.http_headers, []), []) : trimspace(header.name) != ""
+      ]),
+    ])
+    error_message = "startup_probe.http_get.path must start with '/' and every http_headers entry must have a non-empty name."
+  }
+}
+
+variable "nfs_volumes" {
+  description = "External NFS volumes mounted into the container (map of volume name to NFS server, export path, and container mount path)"
+  type = map(object({
+    server     = string
+    path       = string
+    mount_path = string
+    read_only  = optional(bool, false)
+    sub_path   = optional(string)
+  }))
+  default = {}
+  validation {
+    condition     = alltrue([for name in keys(var.nfs_volumes) : can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", name))])
+    error_message = "NFS volume names must be valid DNS labels (lowercase alphanumeric characters or '-', starting and ending with an alphanumeric character, max 63 characters)."
+  }
+  validation {
+    condition = alltrue([
+      for volume in values(var.nfs_volumes) : alltrue([
+        trimspace(volume.server) != "",
+        startswith(volume.path, "/"),
+        startswith(volume.mount_path, "/"),
+        !strcontains(volume.mount_path, ":"),
+      ])
+    ])
+    error_message = "Each NFS volume must specify a non-empty server, an export path starting with '/', and a mount_path starting with '/' without ':'."
+  }
+  validation {
+    condition     = length(distinct([for volume in values(var.nfs_volumes) : volume.mount_path])) == length(var.nfs_volumes)
+    error_message = "Each NFS volume must use a unique mount_path."
+  }
+  validation {
+    condition = alltrue([
+      for volume in values(var.nfs_volumes) : volume.sub_path == null ? true : alltrue([
+        trimspace(volume.sub_path) != "",
+        !startswith(volume.sub_path, "/"),
+        !contains(split("/", volume.sub_path), ".."),
+      ])
+    ])
+    error_message = "NFS volume sub_path must be a non-empty relative path without '..' segments."
+  }
+}
+
 variable "vpc_access_connector" {
-  description = "Full resource name of the Serverless VPC Access connector (optional)"
+  description = "Full resource name of the Serverless VPC Access connector (mutually exclusive with vpc_access_network_interface)"
   type        = string
   default     = null
+  validation {
+    condition     = var.vpc_access_connector == null || trimspace(var.vpc_access_connector) != ""
+    error_message = "vpc_access_connector must be null or a non-empty resource name."
+  }
+}
+
+variable "vpc_access_network_interface" {
+  description = "Direct VPC egress network interface settings (mutually exclusive with vpc_access_connector; specify network, subnetwork, or both)"
+  type = object({
+    network    = optional(string)
+    subnetwork = optional(string)
+    tags       = optional(list(string))
+  })
+  default = null
+  validation {
+    condition = var.vpc_access_network_interface == null ? true : alltrue([
+      var.vpc_access_network_interface.network == null || trimspace(var.vpc_access_network_interface.network) != "",
+      var.vpc_access_network_interface.subnetwork == null || trimspace(var.vpc_access_network_interface.subnetwork) != "",
+      var.vpc_access_network_interface.network != null || var.vpc_access_network_interface.subnetwork != null,
+    ])
+    error_message = "vpc_access_network_interface must specify at least one non-empty network or subnetwork."
+  }
+  validation {
+    condition = var.vpc_access_network_interface == null || var.vpc_access_network_interface.tags == null ? true : alltrue([
+      for tag in var.vpc_access_network_interface.tags : trimspace(tag) != ""
+    ])
+    error_message = "Network tags in vpc_access_network_interface must be non-empty strings."
+  }
 }
 
 variable "vpc_access_egress" {
-  description = "Egress setting for the VPC access connector"
+  description = "Egress setting for VPC access (applies to both Serverless VPC Access connector and Direct VPC egress)"
   type        = string
   default     = "PRIVATE_RANGES_ONLY"
   validation {
