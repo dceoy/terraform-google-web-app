@@ -237,13 +237,13 @@ variable "startup_probe" {
         try(var.startup_probe.tcp_socket.port, null),
         try(var.startup_probe.http_get.port, null),
         try(var.startup_probe.grpc.port, null),
-      ] : port == null || (port >= 1 && port <= 65535 && floor(port) == port)
+      ] : port == null ? true : (port >= 1 && port <= 65535 && floor(port) == port)
     ])
     error_message = "startup_probe port must be an integer between 1 and 65535."
   }
   validation {
-    condition = var.startup_probe == null || var.startup_probe.http_get == null ? true : alltrue([
-      var.startup_probe.http_get.path == null || startswith(var.startup_probe.http_get.path, "/"),
+    condition = var.startup_probe == null ? true : var.startup_probe.http_get == null ? true : alltrue([
+      var.startup_probe.http_get.path == null ? true : startswith(var.startup_probe.http_get.path, "/"),
       alltrue([
         for header in try(coalescelist(var.startup_probe.http_get.http_headers, []), []) : trimspace(header.name) != ""
       ]),
@@ -298,7 +298,7 @@ variable "vpc_access_connector" {
   type        = string
   default     = null
   validation {
-    condition     = var.vpc_access_connector == null || trimspace(var.vpc_access_connector) != ""
+    condition     = var.vpc_access_connector == null ? true : trimspace(var.vpc_access_connector) != ""
     error_message = "vpc_access_connector must be null or a non-empty resource name."
   }
 }
@@ -313,14 +313,14 @@ variable "vpc_access_network_interface" {
   default = null
   validation {
     condition = var.vpc_access_network_interface == null ? true : alltrue([
-      var.vpc_access_network_interface.network == null || trimspace(var.vpc_access_network_interface.network) != "",
-      var.vpc_access_network_interface.subnetwork == null || trimspace(var.vpc_access_network_interface.subnetwork) != "",
+      var.vpc_access_network_interface.network == null ? true : trimspace(var.vpc_access_network_interface.network) != "",
+      var.vpc_access_network_interface.subnetwork == null ? true : trimspace(var.vpc_access_network_interface.subnetwork) != "",
       var.vpc_access_network_interface.network != null || var.vpc_access_network_interface.subnetwork != null,
     ])
     error_message = "vpc_access_network_interface must specify at least one non-empty network or subnetwork."
   }
   validation {
-    condition = var.vpc_access_network_interface == null || var.vpc_access_network_interface.tags == null ? true : alltrue([
+    condition = var.vpc_access_network_interface == null ? true : var.vpc_access_network_interface.tags == null ? true : alltrue([
       for tag in var.vpc_access_network_interface.tags : trimspace(tag) != ""
     ])
     error_message = "Network tags in vpc_access_network_interface must be non-empty strings."

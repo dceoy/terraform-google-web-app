@@ -251,11 +251,19 @@ slow-starting Cloud Run v2 workloads while leaving VPC and NFS infrastructure
 | `nfs_volumes` | Map of DNS-label volume names to external NFS mounts (`server`, `path`, `mount_path`, optional `read_only`, `sub_path`) | Requires `execution_environment = "EXECUTION_ENVIRONMENT_GEN2"` and VPC egress (`vpc_access_connector` or `vpc_access_network_interface`). |
 | `startup_probe` | Custom container startup probe (`initial_delay_seconds`, `timeout_seconds`, `period_seconds`, `failure_threshold`, and exactly one of `tcp_socket`, `http_get`, or `grpc`) | Omit (`null`) to keep the Cloud Run default startup probe. |
 
+> **Note:** Cloud Run mounts NFS volumes in `no-lock` mode (NFS file locking is
+> not supported), and `max_instance_count` is configured at the revision level
+> (`template.scaling.max_instance_count`). During rollouts (including
+> `gcloud run deploy`), the old and new revisions can overlap with one instance
+> each writing to the same NFS export simultaneously. Prefer an external
+> database (such as Cloud SQL) for concurrent writes, or use an explicit
+> stop/drain rollout step if SQLite must remain on NFS.
+
 ### Example: NousResearch Hermes Agent (`terraform.tfvars`)
 
 For a stateful, single-instance deployment (for example, NousResearch Hermes
-Agent storing SQLite state, memory, and skills under `/opt/data` on an external
-NFS export, with an authenticated API server probed over TCP):
+Agent storing state, memory, and skills under `/opt/data` on an external NFS
+export, with an authenticated API server probed over TCP):
 
 ```hcl
 system_name = "hermes"
@@ -268,7 +276,8 @@ image          = "us-central1-docker.pkg.dev/my-gcp-project-id/hermes/hermes-age
 container_port = 8642
 container_args = ["gateway", "run"]
 
-# Single always-on instance so only one writer accesses SQLite on NFS.
+# Single always-on instance per revision (revisions may still overlap during rollouts;
+# see the NFS no-lock note above before running SQLite on NFS).
 cpu_limit          = "2"
 memory_limit       = "2Gi"
 cpu_idle           = false
