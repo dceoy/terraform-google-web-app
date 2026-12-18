@@ -6,9 +6,9 @@ Terraform modules of serverless web applications on Google Cloud.
 
 ## Modules
 
-| Module | Description |
-| --- | --- |
-| [`modules/cloudrun`](modules/cloudrun) | Cloud Run (v2) service with a dedicated service account, API enablement, optional Artifact Registry, CI-managed image deployment, optional IAP, and IAM invoker bindings |
+| Module                                 | Description                                                                                                                                                                                                                    |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`modules/cloudrun`](modules/cloudrun) | Cloud Run (v2) service with a dedicated service account, API enablement, optional Artifact Registry, CI-managed image deployment, optional VPC egress, NFS volume mounts, custom startup probes, IAP, and IAM invoker bindings |
 
 ## Installation
 
@@ -238,6 +238,116 @@ The module outputs `artifact_registry_repository_url` and
 push, and deployment automation. Container image updates made by CI/CD are
 excluded from Terraform drift reconciliation; other Cloud Run configuration
 remains Terraform-managed.
+
+## Stateful workloads, Direct VPC Egress, and startup probes
+
+`modules/cloudrun` supports optional inputs for stateful, private, or
+slow-starting Cloud Run v2 workloads while leaving VPC and NFS infrastructure
+(Filestore, GCE NFS servers, VPCs, subnets) outside this module:
+
+| Variable                       | Purpose                                                                                                                                                                    | Notes                                                                                                                                      |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `vpc_access_network_interface` | Direct VPC Egress (`network`, `subnetwork`, optional `tags`)                                                                                                               | Mutually exclusive with `vpc_access_connector`; shares `vpc_access_egress` (`PRIVATE_RANGES_ONLY` by default).                             |
+| `nfs_volumes`                  | Map of DNS-label volume names to external NFS mounts (`server`, `path`, `mount_path`, optional `read_only`, `sub_path`)                                                    | Requires `execution_environment = "EXECUTION_ENVIRONMENT_GEN2"` and VPC egress (`vpc_access_connector` or `vpc_access_network_interface`). |
+| `startup_probe`                | Custom container startup probe (`initial_delay_seconds`, `timeout_seconds`, `period_seconds`, `failure_threshold`, and exactly one of `tcp_socket`, `http_get`, or `grpc`) | Omit (`null`) to keep the Cloud Run default startup probe.                                                                                 |
+
+> **Note:** Cloud Run mounts NFS volumes in `no-lock` mode (NFS file locking is
+> not supported), and `max_instance_count` is configured at the revision level
+> (`template.scaling.max_instance_count`). During rollouts (including
+> `gcloud run deploy`), the old and new revisions can overlap with one instance
+> each writing to the same NFS export simultaneously. Prefer an external
+> database (such as Cloud SQL) for concurrent writes, or use an explicit
+> stop/drain rollout step if SQLite must remain on NFS.
+
+### Example: NousResearch Hermes Agent (`terraform.tfvars`)
+
+For a stateful, single-instance deployment (for example, NousResearch Hermes
+Agent storing state, memory, and skills under `/opt/data` on an external NFS
+export, with an authenticated API server probed over TCP):
+
+```hcl
+system_name = "hermes"
+env_type    = "prod"
+project_id  = "my-gcp-project-id"
+region      = "us-central1"
+
+# Mirror or build the image in Artifact Registry; CI/CD owns subsequent rollouts.
+image          = "us-central1-docker.pkg.dev/my-gcp-project-id/hermes/hermes-agent:latest"
+container_port = 8642
+container_args = ["gateway", "run"]
+
+# Single always-on instance per revision (revisions may still overlap during rollouts;
+# see the NFS no-lock note above before running SQLite on NFS).
+cpu_limit          = "2"
+memory_limit       = "2Gi"
+cpu_idle           = false
+startup_cpu_boost  = true
+min_instance_count = 1
+max_instance_count = 1
+
+# Direct VPC Egress to reach the external NFS server on private IP space.
+vpc_access_network_interface = {
+  network    = "default"
+  subnetwork = "default"
+}
+vpc_access_egress = "PRIVATE_RANGES_ONLY"
+
+nfs_volumes = {
+  hermes-data = {
+    server     = "10.0.0.2"
+    path       = "/hermes"
+    mount_path = "/opt/data"
+  }
+}
+
+# TCP startup probe avoids 401 responses from the bearer-authenticated API server.
+startup_probe = {
+  initial_delay_seconds = 10
+  period_seconds        = 10
+  timeout_seconds       = 5
+  failure_threshold     = 12
+  tcp_socket            = {}
+}
+
+enabled_apis = [
+  "run.googleapis.com",
+  "iam.googleapis.com",
+  "secretmanager.googleapis.com",
+]
+
+env_vars = {
+  API_SERVER_ENABLED = "true"
+  API_SERVER_HOST    = "0.0.0.0"
+  API_SERVER_PORT    = "8642"
+}
+secret_env_vars = {
+  API_SERVER_KEY = { secret = "hermes-api-server-key" }
+  OPENAI_API_KEY = { secret = "hermes-openai-api-key" }
+}
+
+allow_unauthenticated = false
+```
+
+Before deploying, grant Secret Accessor (`roles/secretmanager.secretAccessor`)
+on each of the two Hermes secrets (`hermes-api-server-key` and
+`hermes-openai-api-key`) to the Cloud Run runtime service account, instead of
+granting project-wide Secret Manager access via
+`service_account_project_roles`. If the module creates the service account
+(the default), it is `hermes-prod-run-sa@<project_id>.iam.gserviceaccount.com`
+(`<system_name>-<env_type>-run-sa`); otherwise use the pre-provisioned
+`service_account_email` you pass in. For example, with a pre-provisioned
+account:
+
+```sh
+$ PROJECT_ID='my-gcp-project-id'
+$ RUNTIME_SA='hermes-prod-run-sa@my-gcp-project-id.iam.gserviceaccount.com'
+$ for SECRET in hermes-api-server-key hermes-openai-api-key; do
+    gcloud secrets add-iam-policy-binding "${SECRET}" \
+      --member="serviceAccount:${RUNTIME_SA}" \
+      --role='roles/secretmanager.secretAccessor' \
+      --project="${PROJECT_ID}"
+  done
+```
 
 ## Cleanup
 

@@ -79,10 +79,31 @@ resource "google_cloud_run_v2_service" "main" {
     }
 
     dynamic "vpc_access" {
-      for_each = var.vpc_access_connector != null ? [true] : []
+      for_each = local.has_vpc_access ? [true] : []
       content {
         connector = var.vpc_access_connector
         egress    = var.vpc_access_egress
+
+        dynamic "network_interfaces" {
+          for_each = var.vpc_access_network_interface != null ? [var.vpc_access_network_interface] : []
+          content {
+            network    = network_interfaces.value.network
+            subnetwork = network_interfaces.value.subnetwork
+            tags       = network_interfaces.value.tags
+          }
+        }
+      }
+    }
+
+    dynamic "volumes" {
+      for_each = var.nfs_volumes
+      content {
+        name = volumes.key
+        nfs {
+          server    = volumes.value.server
+          path      = volumes.value.path
+          read_only = volumes.value.read_only
+        }
       }
     }
 
@@ -125,6 +146,56 @@ resource "google_cloud_run_v2_service" "main" {
           }
         }
       }
+
+      dynamic "volume_mounts" {
+        for_each = var.nfs_volumes
+        content {
+          name       = volume_mounts.key
+          mount_path = volume_mounts.value.mount_path
+          sub_path   = volume_mounts.value.sub_path
+        }
+      }
+
+      dynamic "startup_probe" {
+        for_each = var.startup_probe != null ? [var.startup_probe] : []
+        content {
+          initial_delay_seconds = startup_probe.value.initial_delay_seconds
+          timeout_seconds       = startup_probe.value.timeout_seconds
+          period_seconds        = startup_probe.value.period_seconds
+          failure_threshold     = startup_probe.value.failure_threshold
+
+          dynamic "tcp_socket" {
+            for_each = startup_probe.value.tcp_socket != null ? [startup_probe.value.tcp_socket] : []
+            content {
+              port = tcp_socket.value.port
+            }
+          }
+
+          dynamic "http_get" {
+            for_each = startup_probe.value.http_get != null ? [startup_probe.value.http_get] : []
+            content {
+              path = http_get.value.path
+              port = http_get.value.port
+
+              dynamic "http_headers" {
+                for_each = http_get.value.http_headers != null ? http_get.value.http_headers : []
+                content {
+                  name  = http_headers.value.name
+                  value = http_headers.value.value
+                }
+              }
+            }
+          }
+
+          dynamic "grpc" {
+            for_each = startup_probe.value.grpc != null ? [startup_probe.value.grpc] : []
+            content {
+              port    = grpc.value.port
+              service = grpc.value.service
+            }
+          }
+        }
+      }
     }
   }
 
@@ -146,6 +217,18 @@ resource "google_cloud_run_v2_service" "main" {
     precondition {
       condition     = var.max_instance_count >= var.min_instance_count
       error_message = "max_instance_count must be greater than or equal to min_instance_count."
+    }
+    precondition {
+      condition     = var.vpc_access_connector == null || var.vpc_access_network_interface == null
+      error_message = "vpc_access_connector and vpc_access_network_interface are mutually exclusive."
+    }
+    precondition {
+      condition     = length(var.nfs_volumes) == 0 || var.execution_environment == "EXECUTION_ENVIRONMENT_GEN2"
+      error_message = "nfs_volumes requires execution_environment to be EXECUTION_ENVIRONMENT_GEN2."
+    }
+    precondition {
+      condition     = length(var.nfs_volumes) == 0 || local.has_vpc_access
+      error_message = "nfs_volumes requires VPC egress via vpc_access_connector or vpc_access_network_interface."
     }
   }
 }

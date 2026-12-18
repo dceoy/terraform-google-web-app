@@ -13,4 +13,5 @@ locals {
   service_account_email = (
     var.create_service_account ? google_service_account.main[0].email : var.service_account_email
   )
+  has_vpc_access = var.vpc_access_connector != null || var.vpc_access_network_interface != null
 }
