@@ -6,8 +6,8 @@ Terraform modules of serverless web applications on Google Cloud.
 
 ## Modules
 
-| Module | Description |
-| --- | --- |
+| Module                                 | Description                                                                                                                                                                                                                    |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [`modules/cloudrun`](modules/cloudrun) | Cloud Run (v2) service with a dedicated service account, API enablement, optional Artifact Registry, CI-managed image deployment, optional VPC egress, NFS volume mounts, custom startup probes, IAP, and IAM invoker bindings |
 
 ## Installation
@@ -245,11 +245,11 @@ remains Terraform-managed.
 slow-starting Cloud Run v2 workloads while leaving VPC and NFS infrastructure
 (Filestore, GCE NFS servers, VPCs, subnets) outside this module:
 
-| Variable | Purpose | Notes |
-| --- | --- | --- |
-| `vpc_access_network_interface` | Direct VPC Egress (`network`, `subnetwork`, optional `tags`) | Mutually exclusive with `vpc_access_connector`; shares `vpc_access_egress` (`PRIVATE_RANGES_ONLY` by default). |
-| `nfs_volumes` | Map of DNS-label volume names to external NFS mounts (`server`, `path`, `mount_path`, optional `read_only`, `sub_path`) | Requires `execution_environment = "EXECUTION_ENVIRONMENT_GEN2"` and VPC egress (`vpc_access_connector` or `vpc_access_network_interface`). |
-| `startup_probe` | Custom container startup probe (`initial_delay_seconds`, `timeout_seconds`, `period_seconds`, `failure_threshold`, and exactly one of `tcp_socket`, `http_get`, or `grpc`) | Omit (`null`) to keep the Cloud Run default startup probe. |
+| Variable                       | Purpose                                                                                                                                                                    | Notes                                                                                                                                      |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `vpc_access_network_interface` | Direct VPC Egress (`network`, `subnetwork`, optional `tags`)                                                                                                               | Mutually exclusive with `vpc_access_connector`; shares `vpc_access_egress` (`PRIVATE_RANGES_ONLY` by default).                             |
+| `nfs_volumes`                  | Map of DNS-label volume names to external NFS mounts (`server`, `path`, `mount_path`, optional `read_only`, `sub_path`)                                                    | Requires `execution_environment = "EXECUTION_ENVIRONMENT_GEN2"` and VPC egress (`vpc_access_connector` or `vpc_access_network_interface`). |
+| `startup_probe`                | Custom container startup probe (`initial_delay_seconds`, `timeout_seconds`, `period_seconds`, `failure_threshold`, and exactly one of `tcp_socket`, `http_get`, or `grpc`) | Omit (`null`) to keep the Cloud Run default startup probe.                                                                                 |
 
 > **Note:** Cloud Run mounts NFS volumes in `no-lock` mode (NFS file locking is
 > not supported), and `max_instance_count` is configured at the revision level
@@ -314,9 +314,6 @@ enabled_apis = [
   "iam.googleapis.com",
   "secretmanager.googleapis.com",
 ]
-service_account_project_roles = [
-  "roles/secretmanager.secretAccessor",
-]
 
 env_vars = {
   API_SERVER_ENABLED = "true"
@@ -329,6 +326,27 @@ secret_env_vars = {
 }
 
 allow_unauthenticated = false
+```
+
+Before deploying, grant Secret Accessor (`roles/secretmanager.secretAccessor`)
+on each of the two Hermes secrets (`hermes-api-server-key` and
+`hermes-openai-api-key`) to the Cloud Run runtime service account, instead of
+granting project-wide Secret Manager access via
+`service_account_project_roles`. If the module creates the service account
+(the default), it is `hermes-prod-run-sa@<project_id>.iam.gserviceaccount.com`
+(`<system_name>-<env_type>-run-sa`); otherwise use the pre-provisioned
+`service_account_email` you pass in. For example, with a pre-provisioned
+account:
+
+```sh
+$ PROJECT_ID='my-gcp-project-id'
+$ RUNTIME_SA='hermes-prod-run-sa@my-gcp-project-id.iam.gserviceaccount.com'
+$ for SECRET in hermes-api-server-key hermes-openai-api-key; do
+    gcloud secrets add-iam-policy-binding "${SECRET}" \
+      --member="serviceAccount:${RUNTIME_SA}" \
+      --role='roles/secretmanager.secretAccessor' \
+      --project="${PROJECT_ID}"
+  done
 ```
 
 ## Cleanup

@@ -228,8 +228,9 @@ variable "startup_probe" {
       var.startup_probe.period_seconds == null ? true : (var.startup_probe.period_seconds >= 1 && var.startup_probe.period_seconds <= 600 && floor(var.startup_probe.period_seconds) == var.startup_probe.period_seconds),
       var.startup_probe.failure_threshold == null ? true : (var.startup_probe.failure_threshold >= 1 && floor(var.startup_probe.failure_threshold) == var.startup_probe.failure_threshold),
       coalesce(var.startup_probe.timeout_seconds, 1) <= coalesce(var.startup_probe.period_seconds, 10),
+      coalesce(var.startup_probe.failure_threshold, 3) * coalesce(var.startup_probe.period_seconds, 10) <= 600,
     ])
-    error_message = "startup_probe timing values must be valid integers (initial_delay_seconds 0-600, timeout_seconds 1-600, period_seconds 1-600, failure_threshold >= 1) with timeout_seconds <= period_seconds."
+    error_message = "startup_probe timing values must be valid integers (initial_delay_seconds 0-600, timeout_seconds 1-600, period_seconds 1-600, failure_threshold >= 1) with timeout_seconds <= period_seconds and failure_threshold * period_seconds <= 600."
   }
   validation {
     condition = var.startup_probe == null ? true : alltrue([
