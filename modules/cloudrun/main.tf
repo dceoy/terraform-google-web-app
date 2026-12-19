@@ -46,8 +46,22 @@ resource "google_project_iam_member" "main" {
   project  = local.project_id
 }
 
+resource "google_secret_manager_secret_iam_member" "accessor" {
+  for_each   = var.grant_secret_accessor ? toset([for v in values(var.secret_env_vars) : v.secret]) : toset([])
+  depends_on = [google_project_service.apis]
+  project    = local.project_id
+  secret_id  = each.value
+  member     = "serviceAccount:${local.service_account_email}"
+  role       = "roles/secretmanager.secretAccessor"
+}
+
 resource "google_cloud_run_v2_service" "main" {
-  depends_on          = [google_project_service.apis, google_project_iam_member.main, google_project_service_identity.iap]
+  depends_on = [
+    google_project_service.apis,
+    google_project_iam_member.main,
+    google_project_service_identity.iap,
+    google_secret_manager_secret_iam_member.accessor,
+  ]
   name                = local.service_name
   location            = local.region
   project             = local.project_id

@@ -9,6 +9,7 @@ locals {
     var.enabled_apis,
     var.iap_enabled ? ["iap.googleapis.com"] : [],
     var.create_artifact_registry_repository ? ["artifactregistry.googleapis.com"] : [],
+    var.grant_secret_accessor ? ["secretmanager.googleapis.com"] : [],
   ))
   service_account_email = (
     var.create_service_account ? google_service_account.main[0].email : var.service_account_email

@@ -10,6 +10,10 @@ Terraform modules of serverless web applications on Google Cloud.
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [`modules/cloudrun`](modules/cloudrun) | Cloud Run (v2) service with a dedicated service account, API enablement, optional Artifact Registry, CI-managed image deployment, optional VPC egress, NFS volume mounts, custom startup probes, IAP, and IAM invoker bindings |
 
+## Guides
+
+- [Deploy Hermes Agent on Cloud Run](docs/hermes-agent.md)
+
 ## Installation
 
 1.  Check out the repository.
@@ -101,6 +105,7 @@ Terraform modules of serverless web applications on Google Cloud.
     secret_env_vars = {
       DB_PASSWORD = { secret = "my-db-password" }
     }
+    grant_secret_accessor = true
 
     # Optional: access control (the service is private by default)
     invoker_members       = ["serviceAccount:caller@my-gcp-project-id.iam.gserviceaccount.com"]
@@ -116,10 +121,12 @@ Terraform modules of serverless web applications on Google Cloud.
     ```
 
     The default `image` is Google's public hello container, so the module can be
-    applied before an application image exists. To use `secret_env_vars`, add
-    `secretmanager.googleapis.com` to `enabled_apis` and grant
-    `roles/secretmanager.secretAccessor` to the service account through
-    `service_account_project_roles`.
+    applied before an application image exists. To use `secret_env_vars`, set
+    `grant_secret_accessor = true` so the module enables
+    `secretmanager.googleapis.com` and grants
+    `roles/secretmanager.secretAccessor` on each referenced secret to the
+    service account. The Infra Manager service account then also needs
+    `roles/secretmanager.admin`.
 
     When `create_artifact_registry_repository = true`, the module enables
     `artifactregistry.googleapis.com` and creates a Docker repository in the
@@ -259,95 +266,11 @@ slow-starting Cloud Run v2 workloads while leaving VPC and NFS infrastructure
 > database (such as Cloud SQL) for concurrent writes, or use an explicit
 > stop/drain rollout step if SQLite must remain on NFS.
 
-### Example: NousResearch Hermes Agent (`terraform.tfvars`)
+### Example: NousResearch Hermes Agent
 
-For a stateful, single-instance deployment (for example, NousResearch Hermes
-Agent storing state, memory, and skills under `/opt/data` on an external NFS
-export, with an authenticated API server probed over TCP):
-
-```hcl
-system_name = "hermes"
-env_type    = "prod"
-project_id  = "my-gcp-project-id"
-region      = "us-central1"
-
-# Mirror or build the image in Artifact Registry; CI/CD owns subsequent rollouts.
-image          = "us-central1-docker.pkg.dev/my-gcp-project-id/hermes/hermes-agent:latest"
-container_port = 8642
-container_args = ["gateway", "run"]
-
-# Single always-on instance per revision (revisions may still overlap during rollouts;
-# see the NFS no-lock note above before running SQLite on NFS).
-cpu_limit          = "2"
-memory_limit       = "2Gi"
-cpu_idle           = false
-startup_cpu_boost  = true
-min_instance_count = 1
-max_instance_count = 1
-
-# Direct VPC Egress to reach the external NFS server on private IP space.
-vpc_access_network_interface = {
-  network    = "default"
-  subnetwork = "default"
-}
-vpc_access_egress = "PRIVATE_RANGES_ONLY"
-
-nfs_volumes = {
-  hermes-data = {
-    server     = "10.0.0.2"
-    path       = "/hermes"
-    mount_path = "/opt/data"
-  }
-}
-
-# TCP startup probe avoids 401 responses from the bearer-authenticated API server.
-startup_probe = {
-  initial_delay_seconds = 10
-  period_seconds        = 10
-  timeout_seconds       = 5
-  failure_threshold     = 12
-  tcp_socket            = {}
-}
-
-enabled_apis = [
-  "run.googleapis.com",
-  "iam.googleapis.com",
-  "secretmanager.googleapis.com",
-]
-
-env_vars = {
-  API_SERVER_ENABLED = "true"
-  API_SERVER_HOST    = "0.0.0.0"
-  API_SERVER_PORT    = "8642"
-}
-secret_env_vars = {
-  API_SERVER_KEY = { secret = "hermes-api-server-key" }
-  OPENAI_API_KEY = { secret = "hermes-openai-api-key" }
-}
-
-allow_unauthenticated = false
-```
-
-Before deploying, grant Secret Accessor (`roles/secretmanager.secretAccessor`)
-on each of the two Hermes secrets (`hermes-api-server-key` and
-`hermes-openai-api-key`) to the Cloud Run runtime service account, instead of
-granting project-wide Secret Manager access via
-`service_account_project_roles`. If the module creates the service account
-(the default), it is `hermes-prod-run-sa@<project_id>.iam.gserviceaccount.com`
-(`<system_name>-<env_type>-run-sa`); otherwise use the pre-provisioned
-`service_account_email` you pass in. For example, with a pre-provisioned
-account:
-
-```sh
-$ PROJECT_ID='my-gcp-project-id'
-$ RUNTIME_SA='hermes-prod-run-sa@my-gcp-project-id.iam.gserviceaccount.com'
-$ for SECRET in hermes-api-server-key hermes-openai-api-key; do
-    gcloud secrets add-iam-policy-binding "${SECRET}" \
-      --member="serviceAccount:${RUNTIME_SA}" \
-      --role='roles/secretmanager.secretAccessor' \
-      --project="${PROJECT_ID}"
-  done
-```
+[docs/hermes-agent.md](docs/hermes-agent.md) walks through a complete Hermes
+Agent deployment with these inputs: the upstream image, the Webapp behind IAP,
+Secret Manager credentials, and `/opt/data` on Filestore.
 
 ## Cleanup
 
