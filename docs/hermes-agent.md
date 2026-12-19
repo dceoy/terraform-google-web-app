@@ -16,7 +16,7 @@ Browser ── IAP (Google sign-in) ── Cloud Run: Hermes gateway + Webapp (:
 
 | Topic       | Choice                                                                                                  | Why                                                                                                                                       |
 | ----------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Image       | Upstream `docker.io/nousresearch/hermes-agent` (multi-arch, `linux/amd64` included)                     | Cloud Run runs `linux/amd64` only. `dceoy/ai-coder` is published for arm64 only, so it cannot run on Cloud Run as is.                     |
+| Image       | Upstream `docker.io/nousresearch/hermes-agent` (multi-arch, `linux/amd64` included)                     | Cloud Run runs `linux/amd64` only. The guide pins a release by digest, and Renovate proposes updates.                                     |
 | Port        | Webapp on `9120` (`container_port = 9120`)                                                              | Cloud Run exposes one port. The [API server variant](#variant-openai-compatible-api-server) uses `8642` instead.                          |
 | Startup     | The container runs a short shell script that writes the `webapp.*` keys, then `exec hermes gateway run` | Cloud Run has no `docker exec`, and the Webapp is configured only through `config.yaml`. The script is idempotent and runs on every boot. |
 | Sign-in     | IAP in front, plus the Hermes username/password provider                                                | Hermes refuses a non-loopback Webapp without a sign-in provider. IAP keeps the service unreachable to anyone you have not granted.        |
@@ -128,9 +128,10 @@ env_type    = "prod"
 project_id  = "my-gcp-project-id"
 region      = "us-central1"
 
-# Bootstrap image (linux/amd64 is used on Cloud Run). Pin a release tag or a
-# digest. Later image updates are made with `gcloud run deploy` (step 5).
-image          = "docker.io/nousresearch/hermes-agent:v1.0.7"
+# Bootstrap image, pinned to a release by digest (Cloud Run uses its
+# linux/amd64 manifest). Renovate updates the digest and the version comment
+# together. Later image updates are made with `gcloud run deploy` (step 5).
+image          = "docker.io/nousresearch/hermes-agent@sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f" # v1.0.7
 container_port = 9120
 
 # Configure the Webapp on every boot, then hand over to the s6-supervised
@@ -258,12 +259,16 @@ Notes:
 
 ## 5. Upgrade Hermes
 
-Terraform ignores later image changes (see the [README](../README.md)), so
-upgrade with Cloud Run directly:
+The `image` value in step 3 is the pinned release. Renovate opens a pull
+request when a new Hermes release is published (see `customManagers` in
+[`.github/renovate.json`](../.github/renovate.json)). Terraform ignores later
+image changes (see the [README](../README.md)), so after that update, deploy
+the new `image` value with Cloud Run directly:
 
 ```sh
+$ HERMES_IMAGE='docker.io/nousresearch/hermes-agent@sha256:<digest>'
 $ gcloud run deploy "${SERVICE_NAME}" \
-    --image='docker.io/nousresearch/hermes-agent:<new-tag>' \
+    --image="${HERMES_IMAGE}" \
     --region="${REGION}" --project="${PROJECT_ID}"
 ```
 
@@ -284,10 +289,6 @@ and read the
   trial deployment, but all Hermes state (sessions, memories, skills, and the
   in-memory filesystem's share of `memory_limit`) is lost whenever the
   instance restarts.
-- **Codex App Server engine:** the `openai_runtime = codex_app_server` setup
-  used in `dceoy/docker-ai-coder` needs the Codex CLI and an interactive
-  `codex login`, neither of which this image or Cloud Run provides. Use an API
-  key provider on Cloud Run.
 
 ## Variant: OpenAI-compatible API server
 
