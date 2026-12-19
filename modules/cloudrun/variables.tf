@@ -122,6 +122,12 @@ variable "secret_env_vars" {
   default = {}
 }
 
+variable "grant_secret_accessor" {
+  description = "Whether to grant roles/secretmanager.secretAccessor on each secret referenced by secret_env_vars to the Cloud Run service account"
+  type        = bool
+  default     = false
+}
+
 variable "min_instance_count" {
   description = "Minimum number of instances"
   type        = number
