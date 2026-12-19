@@ -291,9 +291,17 @@ and read the
 
 ## Variant: OpenAI-compatible API server
 
-To expose the Hermes API server for other tools instead of the Webapp, change
-these inputs. The API server checks its own bearer key, and `/health` answers
-without it.
+To expose the Hermes API server for other tools instead of the Webapp, use
+port 8642. The API server checks its own bearer key, and `/health` answers
+without it. First create the API server key (at least 8 characters):
+
+```sh
+$ openssl rand -hex 32 | gcloud secrets create hermes-api-server-key \
+    --data-file=- --replication-policy=user-managed \
+    --locations="${REGION}" --project="${PROJECT_ID}"
+```
+
+Then change these inputs:
 
 ```hcl
 container_port = 8642
