@@ -17,7 +17,7 @@ Browser ── IAP (Google sign-in) ── Cloud Run: Hermes gateway + Webapp (:
 
 | Topic       | Choice                                                                                                  | Why                                                                                                                                       |
 | ----------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Image       | `docker.io/dceoy/hermes-agent` (multi-arch, `linux/amd64` included, with Chromium)                      | Cloud Run runs `linux/amd64` only. The guide pins a Hermes version tag, and Renovate pins its digest and proposes updates.                 |
+| Image       | `docker.io/dceoy/hermes-agent` (multi-arch, `linux/amd64` included, with Chromium)                      | Cloud Run runs `linux/amd64` only. The guide pins a Hermes version tag by digest, and Renovate proposes updates.                           |
 | Port        | Webapp on `9120` (`container_port = 9120`)                                                              | Cloud Run exposes one port. The [API server variant](#variant-openai-compatible-api-server) uses `8642` instead.                          |
 | Startup     | The container runs a short shell script that writes the `webapp.*` keys, then `exec hermes gateway run` | Cloud Run has no `docker exec`, and the Webapp is configured only through `config.yaml`. The script is idempotent and runs on every boot. |
 | Sign-in     | IAP in front, plus the Hermes username/password provider                                                | Hermes refuses a non-loopback Webapp without a sign-in provider. IAP keeps the service unreachable to anyone you have not granted.        |
@@ -140,10 +140,10 @@ env_type    = "prod"
 project_id  = "my-gcp-project-id"
 region      = "us-central1"
 
-# Bootstrap image, pinned to a Hermes version tag (Cloud Run uses its
-# linux/amd64 manifest). Renovate adds the digest and proposes new versions.
+# Bootstrap image, pinned to a Hermes version tag and its digest (Cloud Run
+# uses its linux/amd64 manifest). Renovate updates the tag and digest together.
 # Later image updates are made with `gcloud run deploy` (step 5).
-image          = "docker.io/dceoy/hermes-agent:1.0.8"
+image          = "docker.io/dceoy/hermes-agent:1.0.8@sha256:47af1a37b77f72b2c2615c0f3d6950de5232a2c0eae8c44fc08f60318ff3f406"
 container_port = 9120
 
 # Configure the Webapp on every boot, then start the gateway. The image's
@@ -271,8 +271,9 @@ Notes:
 
 ## 5. Upgrade Hermes
 
-The `image` value in step 3 is the pinned release. Renovate pins its digest
-and opens a pull request when an image for a new Hermes version is published
+The `image` value in step 3 is the pinned release. Renovate opens a pull
+request when an image for a new Hermes version (or a rebuild of the same
+version, with a new digest) is published
 (see `customManagers` in [`.github/renovate.json`](../.github/renovate.json)).
 Terraform ignores later image changes (see the [README](../README.md)), so
 after that update, deploy the new `image` value with Cloud Run directly:
