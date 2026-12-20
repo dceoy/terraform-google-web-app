@@ -269,8 +269,10 @@ slow-starting Cloud Run v2 workloads while leaving VPC and NFS infrastructure
 ### Example: NousResearch Hermes Agent
 
 [docs/hermes-agent.md](docs/hermes-agent.md) walks through a complete Hermes
-Agent deployment with these inputs: the upstream image, the Webapp behind IAP,
-Secret Manager credentials, and `/opt/data` on Filestore.
+Agent deployment with these inputs: the
+[dceoy/docker-hermes-agent](https://github.com/dceoy/docker-hermes-agent) image,
+the Webapp behind IAP, Secret Manager credentials, and `/home/hermes` on
+Filestore.
 
 ## Cleanup
 

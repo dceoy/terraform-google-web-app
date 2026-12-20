@@ -1,6 +1,7 @@
 # Deploy Hermes Agent on Cloud Run
 
-This guide deploys [NousResearch Hermes Agent](https://github.com/NousResearch/hermes-agent)
+This guide deploys [NousResearch Hermes Agent](https://github.com/NousResearch/hermes-agent),
+packaged by [dceoy/docker-hermes-agent](https://github.com/dceoy/docker-hermes-agent),
 with [`modules/cloudrun`](../modules/cloudrun) as a single, always-on Cloud Run
 service that serves the Hermes **Webapp** (the browser workspace) behind
 Identity-Aware Proxy (IAP). Hermes state lives on an external NFS export so it
@@ -9,18 +10,18 @@ survives restarts and image upgrades.
 ```text
 Browser ── IAP (Google sign-in) ── Cloud Run: Hermes gateway + Webapp (:9120)
                                        │ Direct VPC Egress
-                                       └── Filestore (NFS) mounted at /opt/data
+                                       └── Filestore (NFS) mounted at /home/hermes
 ```
 
 ## Design choices
 
 | Topic       | Choice                                                                                                  | Why                                                                                                                                       |
 | ----------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Image       | Upstream `docker.io/nousresearch/hermes-agent` (multi-arch, `linux/amd64` included)                     | Cloud Run runs `linux/amd64` only. The guide pins a release by digest, and Renovate proposes updates.                                     |
+| Image       | `docker.io/dceoy/hermes-agent` (multi-arch, `linux/amd64` included, with Chromium)                      | Cloud Run runs `linux/amd64` only. The guide pins a Hermes version tag, and Renovate pins its digest and proposes updates.                 |
 | Port        | Webapp on `9120` (`container_port = 9120`)                                                              | Cloud Run exposes one port. The [API server variant](#variant-openai-compatible-api-server) uses `8642` instead.                          |
 | Startup     | The container runs a short shell script that writes the `webapp.*` keys, then `exec hermes gateway run` | Cloud Run has no `docker exec`, and the Webapp is configured only through `config.yaml`. The script is idempotent and runs on every boot. |
 | Sign-in     | IAP in front, plus the Hermes username/password provider                                                | Hermes refuses a non-loopback Webapp without a sign-in provider. IAP keeps the service unreachable to anyone you have not granted.        |
-| State       | `/opt/data` on Filestore over Direct VPC Egress                                                         | Cloud Run's own filesystem is in memory and is lost when the instance stops.                                                              |
+| State       | `/home/hermes` (holding `HERMES_HOME`) on Filestore over Direct VPC Egress                              | Cloud Run's own filesystem is in memory and is lost when the instance stops. The runtime stays in the image, so nothing is copied.        |
 | Concurrency | `min_instance_count = 1`, `max_instance_count = 1`, `cpu_idle = false`                                  | Hermes must not run two gateways on one data directory, and the gateway runs cron and messaging work between requests.                    |
 | Timeout     | `timeout_seconds = 3600`                                                                                | The Webapp keeps WebSocket connections open; Cloud Run closes them at the request timeout.                                                |
 
@@ -111,10 +112,21 @@ $ gcloud filestore instances describe hermes-nfs \
 
 Use the printed IP address as `server` and `/hermes` as `path` below.
 
-- The image starts as root, takes ownership of `/opt/data` for the `hermes`
-  user (UID 10000), and then drops privileges. Filestore allows root access by
-  default. If you restrict the export with root squash, `chown` the share to
-  `10000:10000` from a VM first.
+The image runs as the `hermes` user (UID/GID 10000) and never as root, so give
+the share to that user once before the first deployment. From any Compute
+Engine VM in the same VPC (a small temporary one is enough):
+
+```sh
+$ sudo apt-get install -y nfs-common
+$ sudo mkdir -p /mnt/hermes
+$ sudo mount -t nfs 10.0.0.2:/hermes /mnt/hermes # Filestore IP address
+$ sudo chown 10000:10000 /mnt/hermes
+$ sudo umount /mnt/hermes
+```
+
+If the share is not writable, the container exits at start and the Cloud Run
+logs show `... is not writable by UID 10000`.
+
 - Hermes detects the NFS mount and creates its SQLite session database in
   rollback (`DELETE`) journal mode instead of WAL.
 - Cloud Run mounts NFS without file locking. Keep a single instance, and read
@@ -128,14 +140,15 @@ env_type    = "prod"
 project_id  = "my-gcp-project-id"
 region      = "us-central1"
 
-# Bootstrap image, pinned to a release by digest (Cloud Run uses its
-# linux/amd64 manifest). Renovate updates the digest and the version comment
-# together. Later image updates are made with `gcloud run deploy` (step 5).
-image          = "docker.io/nousresearch/hermes-agent@sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f" # v1.0.7
+# Bootstrap image, pinned to a Hermes version tag (Cloud Run uses its
+# linux/amd64 manifest). Renovate adds the digest and proposes new versions.
+# Later image updates are made with `gcloud run deploy` (step 5).
+image          = "docker.io/dceoy/hermes-agent:1.0.8"
 container_port = 9120
 
-# Configure the Webapp on every boot, then hand over to the s6-supervised
-# gateway. Cloud Run sets PORT to container_port.
+# Configure the Webapp on every boot, then start the gateway. The image's
+# entrypoint links the runtime into HERMES_HOME before this script runs.
+# Cloud Run sets PORT to container_port.
 container_args = [
   "sh",
   "-c",
@@ -185,7 +198,7 @@ nfs_volumes = {
   hermes-data = {
     server     = "10.0.0.2" # Filestore IP address from step 2
     path       = "/hermes"
-    mount_path = "/opt/data"
+    mount_path = "/home/hermes"
   }
 }
 
@@ -247,8 +260,7 @@ Notes:
         --region="${REGION}" --project="${PROJECT_ID}" --limit=100
     ```
 
-    The logs show `Set webapp.enabled = True` and
-    `gateway is now running under s6 supervision`.
+    The logs show `Set webapp.enabled = True` and then the gateway starting.
 
 4.  Open the service URL, sign in to IAP with your Google account, then sign
     in to Hermes as `admin` with the password from step 1.
@@ -259,14 +271,14 @@ Notes:
 
 ## 5. Upgrade Hermes
 
-The `image` value in step 3 is the pinned release. Renovate opens a pull
-request when a new Hermes release is published (see `customManagers` in
-[`.github/renovate.json`](../.github/renovate.json)). Terraform ignores later
-image changes (see the [README](../README.md)), so after that update, deploy
-the new `image` value with Cloud Run directly:
+The `image` value in step 3 is the pinned release. Renovate pins its digest
+and opens a pull request when an image for a new Hermes version is published
+(see `customManagers` in [`.github/renovate.json`](../.github/renovate.json)).
+Terraform ignores later image changes (see the [README](../README.md)), so
+after that update, deploy the new `image` value with Cloud Run directly:
 
 ```sh
-$ HERMES_IMAGE='docker.io/nousresearch/hermes-agent@sha256:<digest>'
+$ HERMES_IMAGE='docker.io/dceoy/hermes-agent:<version>@sha256:<digest>'
 $ gcloud run deploy "${SERVICE_NAME}" \
     --image="${HERMES_IMAGE}" \
     --region="${REGION}" --project="${PROJECT_ID}"
@@ -281,14 +293,18 @@ and read the
 ## Operations
 
 - **Logs:** Cloud Run logs show the container output. Detailed Hermes logs
-  are under `/opt/data/logs` on the NFS share.
+  are under `.hermes/logs` on the NFS share (`/home/hermes/.hermes/logs` in
+  the container).
 - **Cookies:** Hermes cannot tell that Cloud Run's front end is a trusted
   proxy, so it marks session cookies without `Secure`. Cloud Run serves
   `*.run.app` over HTTPS only, so the cookies are still sent over TLS.
 - **Without NFS:** removing `nfs_volumes` and the VPC settings gives a working
-  trial deployment, but all Hermes state (sessions, memories, skills, and the
-  in-memory filesystem's share of `memory_limit`) is lost whenever the
-  instance restarts.
+  trial deployment, but all Hermes state (sessions, memories and skills) is
+  lost whenever the instance restarts, and it counts against `memory_limit`
+  because Cloud Run's filesystem is in memory.
+- **Packages added at run time:** `hermes pm install` and package opt-outs
+  change the container's own filesystem, not the NFS share, so they reset on
+  every restart. Build them into the image instead.
 
 ## Variant: OpenAI-compatible API server
 
@@ -306,7 +322,7 @@ Then change these inputs:
 
 ```hcl
 container_port = 8642
-container_args = ["gateway", "run"]
+container_args = ["hermes", "gateway", "run"]
 
 startup_probe = {
   period_seconds    = 10
