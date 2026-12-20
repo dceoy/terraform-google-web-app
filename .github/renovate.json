@@ -8,11 +8,12 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Update the Hermes Agent image pinned by digest in the deployment guide",
+      "description": "Update the Hermes Agent image (version tag and digest) in the deployment guide",
       "managerFilePatterns": ["/^docs/hermes-agent\\.md$/"],
       "matchStrings": [
-        "\"(?<depName>docker\\.io/nousresearch/hermes-agent)@(?<currentDigest>sha256:[a-f0-9]{64})\"\\s*#\\s*(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+        "\"(?<depName>docker\\.io/dceoy/hermes-agent):(?<currentValue>\\d+\\.\\d+\\.\\d+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\""
       ],
+      "autoReplaceStringTemplate": "\"{{{depName}}}:{{{newValue}}}{{#if newDigest}}@{{{newDigest}}}{{/if}}\"",
       "datasourceTemplate": "docker",
       "versioningTemplate": "semver"
     }
@@ -25,9 +26,9 @@
       "automergeType": "pr"
     },
     {
-      "description": "Hermes Agent images: ignore the older calendar-versioned tags (v2026.x.y) that predate v1.0.0",
-      "matchPackageNames": ["docker.io/nousresearch/hermes-agent"],
-      "allowedVersions": "<2000.0.0"
+      "description": "Hermes Agent image: pin the digest of the version tag",
+      "matchPackageNames": ["docker.io/dceoy/hermes-agent"],
+      "pinDigests": true
     },
     {
       "description": "Hold HashiCorp provider updates: HashiCorp release signing credentials were stolen on 2026-12-05 (Aikido disclosure). Do not adopt provider releases published after the incident until HashiCorp confirms credential rotation and remediation.",
